@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>文本情绪分析服务</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: system-ui, -apple-system, "Microsoft YaHei", sans-serif;
+        }
+        body {
+            background-color: #f5f7fa;
+            padding: 40px 20px;
+        }
+        .container {
+            max-width: 720px;
+            margin: 0 auto;
+            background: #ffffff;
+            border-radius: 16px;
+            padding: 32px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+        }
+        h1 {
+            text-align: center;
+            color: #2c3e50;
+            margin-bottom: 28px;
+            font-size: 26px;
+        }
+        .input-area {
+            margin-bottom: 24px;
+        }
+        textarea {
+            width: 100%;
+            min-height: 120px;
+            padding: 14px 16px;
+            border: 1px solid #dcdfe6;
+            border-radius: 10px;
+            resize: vertical;
+            font-size: 16px;
+            transition: border 0.2s;
+        }
+        textarea:focus {
+            outline: none;
+            border-color: #409eff;
+        }
+        .btn-wrap {
+            text-align: right;
+            margin-top:12px;
+        }
+        button {
+            padding: 10px 24px;
+            background-color: #409eff;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size:16px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        button:disabled {
+            background-color:#94bfff;
+            cursor:not-allowed;
+        }
+        button:hover:not(:disabled) {
+            background-color:#337ecc;
+        }
+        .result-box {
+            margin-top:28px;
+            display:none;
+        }
+        .result-title {
+            font-size:18px;
+            color:#303133;
+            margin-bottom:16px;
+            font-weight:600;
+        }
+        .emotion-item {
+            margin-bottom:12px;
+        }
+        .em-top {
+            display:flex;
+            justify-content:space-between;
+            margin-bottom:4px;
+        }
+        .em-name {
+            font-weight:500;
+        }
+        .em-prob {
+            color:#606266;
+        }
+        .bar-outer {
+            width:100%;
+            height:14px;
+            background:#eef1f5;
+            border-radius:7px;
+            overflow:hidden;
+        }
+        .bar-inner {
+            height:100%;
+            background:#409eff;
+            border-radius:7px;
+            transition: width 0.4s ease;
+        }
+        .max-emotion {
+            margin:20px 0;
+            padding:16px;
+            background:#ecf5ff;
+            border-left:4px solid #409eff;
+            border-radius:8px;
+            font-size:17px;
+        }
+        .error-box {
+            margin-top:20px;
+            padding:14px;
+            background:#fef0f0;
+            color:#f56c6c;
+            border-radius:8px;
+            display:none;
+        }
+        .tip {
+            margin-top:10px;
+            color:#909399;
+            font-size:13px;
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>文本情绪分析</h1>
+    <div class="input-area">
+        <textarea id="txtInput" placeholder="请输入需要分析的中文文本，例如：今天真的太开心了！"></textarea>
+        <div class="tip">字符级模型，直接输入一句话，点击预测或者Ctrl+Enter提交</div>
+        <div class="btn-wrap">
+            <button id="btnPredict">开始预测</button>
+        </div>
+    </div>
+
+    <div class="error-box" id="errorBox"></div>
+
+    <div class="result-box" id="resultBox">
+        <div class="result-title">分析结果</div>
+        <div class="max-emotion">
+            ✅ 判断情绪：<strong id="mainEmotion"></strong>，置信度：<span id="mainProb"></span>
+        </div>
+        <div id="probList"></div>
+    </div>
+</div>
+
+<script>
+const txtInput = document.getElementById('txtInput');
+const btnPredict = document.getElementById('btnPredict');
+const resultBox = document.getElementById('resultBox');
+const errorBox = document.getElementById('errorBox');
+const probList = document.getElementById('probList');
+const mainEmotion = document.getElementById('mainEmotion');
+const mainProb = document.getElementById('mainProb');
+
+// Ctrl + Enter 提交
+txtInput.addEventListener('keydown', function(e){
+    if(e.ctrlKey && e.key === 'Enter'){
+        e.preventDefault();
+        submitPredict();
+    }
+});
+btnPredict.onclick = submitPredict;
+
+async function submitPredict(){
+    const text = txtInput.value.trim();
+    if(!text){
+        showError("请输入文本内容");
+        return;
+    }
+    // 重置UI
+    resultBox.style.display = 'none';
+    errorBox.style.display = 'none';
+    btnPredict.disabled = true;
+    btnPredict.innerText = "分析中...";
+
+    try{
+        const res = await fetch('/predict', {
+            method:"POST",
+            headers:{"Content-Type":"application/json"},
+            body: JSON.stringify({text:text})
+        });
+        const data = await res.json();
+        if(!res.ok){
+            throw new Error(data.error || "请求失败");
+        }
+        renderResult(data);
+    }catch(err){
+        showError(err.message);
+    }finally{
+        btnPredict.disabled = false;
+        btnPredict.innerText = "开始预测";
+    }
+}
+
+function showError(msg){
+    errorBox.innerText = msg;
+    errorBox.style.display = "block";
+    resultBox.style.display = "none";
+}
+
+function renderResult(data){
+    resultBox.style.display = "block";
+    errorBox.style.display = "none";
+    mainEmotion.innerText = data.emotion;
+    mainProb.innerText = data.probability;
+
+    const allProb = data.all_probabilities;
+    probList.innerHTML = "";
+    // 遍历四个情绪：喜悦、愤怒、厌恶、低落
+    Object.entries(allProb).forEach(([name, val])=>{
+        const div = document.createElement('div');
+        div.className = "emotion-item";
+        div.innerHTML = `
+            <div class="em-top">
+                <span class="em-name">${name}</span>
+                <span class="em-prob">${val}</span>
+            </div>
+            <div class="bar-outer">
+                <div class="bar-inner" style="width:${val*100}%"></div>
+            </div>
+        `;
+        probList.appendChild(div);
+    })
+}
+</script>
+</body>
+</html>
